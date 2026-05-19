@@ -79,8 +79,9 @@ async function appendChangelog(routeId: string, description: string): Promise<vo
 
 const formatRowCode = (code: string) => `[ ${code} ]`
 
-const formatRouteLabel = (routeName: string) => {
-  const normalized = routeName.trim()
+const formatRouteLabel = (routeName?: string | null) => {
+  const normalized = typeof routeName === 'string' ? routeName.trim() : ''
+  if (!normalized) return 'Route'
   return /^route\b/i.test(normalized) ? normalized : `Route ${normalized}`
 }
 
@@ -391,12 +392,16 @@ const toCustomLabels = (labels?: string[]) => {
 }
 
 const getAutoDeliveryLabelsFromRoute = (route: Route): string[] => {
-  const labels = route.deliveryPoints
+  const labels = getRouteDeliveryPoints(route)
     .map(point => point.delivery)
     .filter((label, idx, arr) => arr.indexOf(label) === idx)
     .filter(label => AUTO_DELIVERY_LABEL_SET.has(label))
   return labels.length > 0 ? labels : AUTO_DELIVERY_LABELS
 }
+
+const getRouteDeliveryPoints = (route?: Route | null): DeliveryPoint[] => (
+  Array.isArray(route?.deliveryPoints) ? route.deliveryPoints : []
+)
 
 const getAvailableDeliveryLabels = (route?: Route): string[] => {
   if (!route) return AUTO_DELIVERY_LABELS
@@ -775,7 +780,11 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
       const res = await fetch('/api/routes')
       const data = await res.json()
       if (data.success && data.data.length > 0) {
-        setRoutes(data.data.map((r: Route) => ({ ...r, color: r.color ?? null })))
+        setRoutes(data.data.map((r: Route) => ({
+          ...r,
+          color: r.color ?? null,
+          deliveryPoints: Array.isArray(r.deliveryPoints) ? r.deliveryPoints : [],
+        })))
         // Keep current route if it still exists, else go to first
         const stillExists = preserveCurrentId && data.data.some((r: Route) => r.id === preserveCurrentId)
         setCurrentRouteId(stillExists ? preserveCurrentId! : data.data[0].id)
@@ -875,7 +884,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
       const routeIndex = routeIndexById.get(r.id) ?? 0
       const routeMarkerColor = r.color ?? routeColorPalette[routeIndex % routeColorPalette.length] ?? '#6b7280'
 
-      r.deliveryPoints.forEach((p, pointIdx) => {
+      getRouteDeliveryPoints(r).forEach((p, pointIdx) => {
         const singleRouteMarkerColor = SINGLE_ROUTE_MARKER_COLORS[pointIdx % SINGLE_ROUTE_MARKER_COLORS.length]
         const markerColor = isCombinedView ? routeMarkerColor : (p.markerColor ?? singleRouteMarkerColor)
 
@@ -895,7 +904,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
     setHasUnsavedChanges(true)
     setRoutes(prev => prev.map(route => 
       route.id === currentRouteId 
-        ? { ...route, deliveryPoints: updater(route.deliveryPoints) }
+        ? { ...route, deliveryPoints: updater(getRouteDeliveryPoints(route)) }
         : route
     ))
   }
@@ -910,7 +919,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
         const matchSearch =
           route.name.toLowerCase().includes(q) ||
           route.code.toLowerCase().includes(q) ||
-          route.deliveryPoints.some(point =>
+          getRouteDeliveryPoints(route).some(point =>
             point.name.toLowerCase().includes(q) ||
             point.code.toLowerCase().includes(q)
           )
@@ -925,7 +934,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
       return true
     })
     return [...list].sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+      String(a.name ?? "").localeCompare(String(b.name ?? ""), undefined, { numeric: true, sensitivity: 'base' })
     )
   }, [routes, searchQuery, filterRegion, filterShift])
 
@@ -1019,7 +1028,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
     const byCode = new Map<string, ExistingLocationOption>()
     const sourceRoutes = isPlaygroundMode ? playgroundSourceRoutes : routes
     sourceRoutes.forEach(route => {
-      route.deliveryPoints.forEach(point => {
+      getRouteDeliveryPoints(route).forEach(point => {
         if (!byCode.has(point.code)) {
           byCode.set(point.code, {
             code: point.code,
@@ -1473,7 +1482,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
     if (!isEditMode || !currentRoute) return
 
     const changedKeys = new Set<string>()
-    const nextDeliveryPoints = currentRoute.deliveryPoints.map((point) => {
+    const nextDeliveryPoints = getRouteDeliveryPoints(currentRoute).map((point) => {
       const draft = draftCoordinates[point.code]
       if (!draft) return point
 
@@ -1723,7 +1732,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
     }
 
     for (const route of routes) {
-      const exists = route.deliveryPoints.some(p => p.code === code)
+      const exists = getRouteDeliveryPoints(route).some(p => p.code === code)
       if (exists) {
         if (route.id === currentRouteId) return "Code already exists in this route"
         return `Code already exists in "${route.name}"`
@@ -1868,10 +1877,10 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
       // Move points to target route
       setRoutes(prev => prev.map(route => {
         if (route.id === selectedTargetRoute) {
-          return { ...route, deliveryPoints: [...route.deliveryPoints, ...pointsToMove] }
+          return { ...route, deliveryPoints: [...getRouteDeliveryPoints(route), ...pointsToMove] }
         }
         if (route.id === currentRouteId) {
-          return { ...route, deliveryPoints: route.deliveryPoints.filter(point => !pendingSelectedRows.includes(point.code)) }
+          return { ...route, deliveryPoints: getRouteDeliveryPoints(route).filter(point => !pendingSelectedRows.includes(point.code)) }
         }
         return route
       }))
@@ -1956,7 +1965,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
       if (!old) { changedRouteIds.push(route.id); return }
       const hasMetaChange = old.name !== route.name || old.code !== route.code ||
                             old.shift !== route.shift || (old.color ?? null) !== (route.color ?? null)
-      const hasPtsChange  = JSON.stringify(old.deliveryPoints) !== JSON.stringify(route.deliveryPoints)
+      const hasPtsChange  = JSON.stringify(getRouteDeliveryPoints(old)) !== JSON.stringify(getRouteDeliveryPoints(route))
       const hasLabelChange = JSON.stringify(toCustomLabels(old.labels).slice().sort()) !==
                              JSON.stringify(toCustomLabels(route.labels).slice().sort())
       if (hasMetaChange || hasPtsChange || hasLabelChange) changedRouteIds.push(route.id)
@@ -1992,14 +2001,14 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
     routes.forEach(route => {
       const old = before.find(r => r.id === route.id)
       if (!old) return
-      route.deliveryPoints.forEach(p => {
-        if (!old.deliveryPoints.find(o => o.code === p.code)) {
+      getRouteDeliveryPoints(route).forEach(p => {
+        if (!getRouteDeliveryPoints(old).find(o => o.code === p.code)) {
           // This point is new in this route — check if it was removed from another route
           before.forEach(oldRoute => {
             if (oldRoute.id === route.id) return
-            if (oldRoute.deliveryPoints.find(o => o.code === p.code)) {
+            if (getRouteDeliveryPoints(oldRoute).find(o => o.code === p.code)) {
               const newFrom = routes.find(r => r.id === oldRoute.id)
-              if (newFrom && !newFrom.deliveryPoints.find(x => x.code === p.code)) {
+              if (newFrom && !getRouteDeliveryPoints(newFrom).find(x => x.code === p.code)) {
                 // Confirmed move: was in oldRoute, now in route
                 moves.push({ code: p.code, name: p.name || p.code, fromId: oldRoute.id, fromName: oldRoute.name, toId: route.id, toName: route.name })
               }
@@ -2044,10 +2053,10 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
         })
 
         // ── Per-point add / remove / edit ─────────────────────────────
-        const addedPts   = sortByCode(route.deliveryPoints.filter(p => !old.deliveryPoints.find(o => o.code === p.code) && !movedCodes.has(p.code)))
-        const removedPts = sortByCode(old.deliveryPoints.filter(o => !route.deliveryPoints.find(p => p.code === o.code) && !movedCodes.has(o.code)))
-        const editedPts  = sortByCode(route.deliveryPoints.filter(p => {
-          const o = old.deliveryPoints.find(x => x.code === p.code)
+        const addedPts   = sortByCode(getRouteDeliveryPoints(route).filter(p => !getRouteDeliveryPoints(old).find(o => o.code === p.code) && !movedCodes.has(p.code)))
+        const removedPts = sortByCode(getRouteDeliveryPoints(old).filter(o => !getRouteDeliveryPoints(route).find(p => p.code === o.code) && !movedCodes.has(o.code)))
+        const editedPts  = sortByCode(getRouteDeliveryPoints(route).filter(p => {
+          const o = getRouteDeliveryPoints(old).find(x => x.code === p.code)
           if (!o) return false
           const descChanged = JSON.stringify(normalizeDescriptions(o.descriptions))
                            !== JSON.stringify(normalizeDescriptions(p.descriptions))
@@ -2075,7 +2084,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
 
         // Edited — per-field detail for each point
         editedPts.forEach(p => {
-          const o = old.deliveryPoints.find(x => x.code === p.code)!
+          const o = getRouteDeliveryPoints(old).find(x => x.code === p.code)!
           const oldDescriptions = normalizeDescriptions(o.descriptions)
           const newDescriptions = normalizeDescriptions(p.descriptions)
           const oldImageCount = getPointImageCount(o)
@@ -2107,8 +2116,8 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
         })
 
         // ── Reorder detection ────────────────────────────────────────
-        const commonOldOrder = old.deliveryPoints.filter(o => route.deliveryPoints.find(p => p.code === o.code) && !movedCodes.has(o.code)).map(o => o.code)
-        const commonNewOrder = route.deliveryPoints.filter(p => old.deliveryPoints.find(o => o.code === p.code) && !movedCodes.has(p.code)).map(p => p.code)
+        const commonOldOrder = getRouteDeliveryPoints(old).filter(o => getRouteDeliveryPoints(route).find(p => p.code === o.code) && !movedCodes.has(o.code)).map(o => o.code)
+        const commonNewOrder = getRouteDeliveryPoints(route).filter(p => getRouteDeliveryPoints(old).find(o => o.code === p.code) && !movedCodes.has(p.code)).map(p => p.code)
         if (commonOldOrder.join(',') !== commonNewOrder.join(','))
           routeChanges.push(`Row order updated by Code (${commonNewOrder.length} row${commonNewOrder.length !== 1 ? 's' : ''})`)
       }
@@ -2603,14 +2612,14 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
                         </div>
                       </button>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 3 }}>
-                        <span style={{ fontSize: `${(1.0 * Math.min(1, cardW / 340)).toFixed(2)}rem`, fontWeight: 900, color: isDark ? '#c0c7d0' : markerColor, lineHeight: 1 }}>{route.deliveryPoints.length}</span>
+                        <span style={{ fontSize: `${(1.0 * Math.min(1, cardW / 340)).toFixed(2)}rem`, fontWeight: 900, color: isDark ? '#c0c7d0' : markerColor, lineHeight: 1 }}>{getRouteDeliveryPoints(route).length}</span>
                         <span style={{ fontSize: `${(0.63 * Math.min(1, cardW / 340)).toFixed(2)}rem`, fontWeight: 700, color: isDark ? '#c0c7d0' : markerColor, opacity: isDark ? 0.85 : 0.6, textTransform: 'uppercase', letterSpacing: '0.08em' }}>stops</span>
                       </div>
                     </div>
 
                     {/* Stops list — responsive row count */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: rowGap }}>
-                      {route.deliveryPoints.slice(0, previewRows).map((pt, i) => {
+                      {getRouteDeliveryPoints(route).slice(0, previewRows).map((pt, i) => {
                         const hasCoords = pt.latitude !== 0 || pt.longitude !== 0
                         const km = hasCoords ? haversineKm(kmStartPoint.lat, kmStartPoint.lng, pt.latitude, pt.longitude) : null
                         return (
@@ -2625,7 +2634,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
                           </div>
                         )
                       })}
-                      {route.deliveryPoints.length === 0 && (
+                      {getRouteDeliveryPoints(route).length === 0 && (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', padding: '1.5rem 0', color: 'hsl(var(--muted-foreground))' }}>
                           <MapPin style={{ width: 13, height: 13, opacity: 0.4 }} />
                           <span style={{ fontSize: '0.75rem', fontStyle: 'italic' }}>No delivery points yet</span>
@@ -2634,7 +2643,7 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
                     </div>
 
                     {/* +N more locations button */}
-                    {route.deliveryPoints.length > previewRows && (
+                    {getRouteDeliveryPoints(route).length > previewRows && (
                       <>
                         <button
                           onClick={() => openRouteDetail(route.id)}
@@ -2642,20 +2651,20 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
                           onMouseEnter={e => (e.currentTarget.style.color = isDark ? '#c0c7d0' : markerColor)}
                           onMouseLeave={e => (e.currentTarget.style.color = isDark ? '#a0aab4' : markerColor)}
                         >
-                          +{route.deliveryPoints.length - previewRows} more locations &nbsp;&rsaquo; view all
+                          +{getRouteDeliveryPoints(route).length - previewRows} more locations &nbsp;&rsaquo; view all
                         </button>
                       </>
                     )}
 
                     {/* Divider + delivery type badges */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.55rem' }}>
-                    {route.deliveryPoints.length > 0 && (
+                    {getRouteDeliveryPoints(route).length > 0 && (
                       <div style={{ height: 1, background: 'hsl(var(--border)/0.5)' }} />
                     )}
 
                     {/* Delivery type badges — centered + interactive */}
                     {(() => {
-                      const grouped = route.deliveryPoints.reduce<Record<string, DeliveryPoint[]>>((acc, p) => {
+                      const grouped = getRouteDeliveryPoints(route).reduce<Record<string, DeliveryPoint[]>>((acc, p) => {
                         if (!acc[p.delivery]) acc[p.delivery] = []
                         acc[p.delivery].push(p)
                         return acc
@@ -4404,7 +4413,12 @@ export function RouteList({ variant = 'route-list' }: RouteListProps) {
                 <div className="h-full overflow-y-auto space-y-2 pr-1">
                   {routes
                     .slice()
-                    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+                    .sort((a, b) =>
+                      String(a.name ?? "").localeCompare(String(b.name ?? ""), undefined, {
+                        numeric: true,
+                        sensitivity: 'base',
+                      })
+                    )
                     .map(r => {
                       const isCurrentRoute = r.id === currentRouteId
                       const checked = draftCombinedRouteIds.has(r.id)

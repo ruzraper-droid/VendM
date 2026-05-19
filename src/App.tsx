@@ -586,8 +586,16 @@ function HomePage({ onNavigate }: { onNavigate: (page: string) => void }) {
       if (homeRouteTableSort === 'default') return left.code.localeCompare(right.code, undefined, { numeric: true, sensitivity: 'base' })
       if (homeRouteTableSort === 'code-asc') return left.code.localeCompare(right.code, undefined, { numeric: true, sensitivity: 'base' })
       if (homeRouteTableSort === 'code-desc') return right.code.localeCompare(left.code, undefined, { numeric: true, sensitivity: 'base' })
-      if (homeRouteTableSort === 'name-asc') return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: 'base' })
-      if (homeRouteTableSort === 'name-desc') return right.name.localeCompare(left.name, undefined, { numeric: true, sensitivity: 'base' })
+      if (homeRouteTableSort === 'name-asc')
+        return String(left.name ?? "").localeCompare(String(right.name ?? ""), undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        })
+      if (homeRouteTableSort === 'name-desc')
+        return String(right.name ?? "").localeCompare(String(left.name ?? ""), undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        })
       if (homeRouteTableSort === 'delivery-asc') return homeDeliveryLabel(left.delivery).localeCompare(homeDeliveryLabel(right.delivery), undefined, { sensitivity: 'base' })
       if (homeRouteTableSort === 'delivery-desc') return homeDeliveryLabel(right.delivery).localeCompare(homeDeliveryLabel(left.delivery), undefined, { sensitivity: 'base' })
       return 0

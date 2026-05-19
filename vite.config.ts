@@ -29,6 +29,19 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    chunkSizeWarningLimit: 1500,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules")) {
+            if (id.includes("react") || id.includes("react-dom")) return "vendor-react"
+            if (id.includes("qr-scanner")) return "vendor-qr-scanner"
+            if (id.includes("recharts")) return "vendor-recharts"
+            return "vendor"
+          }
+        },
+      },
+    },
   },
   server: {
     port,
@@ -37,6 +50,13 @@ export default defineConfig({
     allowedHosts: true,
     fs: {
       strict: true,
+    },
+    proxy: {
+      "/api": {
+        target: "http://127.0.0.1:5174",
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
   preview: {
